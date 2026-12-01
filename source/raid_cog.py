@@ -813,8 +813,8 @@ class RaidView(discord.ui.View):
         for index, emoji in enumerate(raid_cog.class_emojis):
             row = 2 + index//4
             self.add_item(EmojiButton(emoji, row))
-        order = {'raid_view:settings':0, 'raid_view:import':1, 'raid_view:refresh':2, 'raid_view:poll':3,
-                 'raid_view:check':0, 'raid_view:cancel':1, 'raid_view:vanguard':2}
+        order = {'raid_view:settings':0, 'raid_view:import':1, 'raid_view:vanguard':2, 'raid_view:activity':3, 'raid_view:poll':4,
+                 'raid_view:check':0, 'raid_view:cancel':1}
         items = sorted(self.children, key=lambda c: (c.row or 0, order.get(c.custom_id, 2)))
         self.clear_items()
         for item in items:
@@ -845,15 +845,15 @@ class RaidView(discord.ui.View):
             poll_btn = discord.ui.Button(label='Poll', style=discord.ButtonStyle.secondary, custom_id='raid_view:poll', row=0)
             poll_btn.callback = self.convert_poll
             self.add_item(poll_btn)
-        btn = discord.ui.Button(emoji="\U0001F4CB", style=discord.ButtonStyle.primary, custom_id='raid_view:vanguard', row=1)
+        btn = discord.ui.Button(emoji="\U0001F4CB", style=discord.ButtonStyle.primary, custom_id='raid_view:vanguard', row=0)
         btn.callback = self.vanguard
         self.add_item(btn)
+        activity_btn = discord.ui.Button(label='Activity', style=discord.ButtonStyle.primary, custom_id='raid_view:activity', row=0)
+        activity_btn.callback = self.open_activity
+        self.add_item(activity_btn)
         inbox_btn = discord.ui.Button(emoji="\U0001F4E5", style=discord.ButtonStyle.primary, custom_id='raid_view:import', row=0)
         inbox_btn.callback = self.inbox_import
         self.add_item(inbox_btn)
-        refresh_btn = discord.ui.Button(emoji="\U0001F504", style=discord.ButtonStyle.primary, custom_id='raid_view:refresh', row=0)
-        refresh_btn.callback = self.refresh_post
-        self.add_item(refresh_btn)
 
     async def convert_poll(self, interaction: discord.Interaction):
         if not await self.require_leader(interaction):
@@ -883,18 +883,22 @@ class RaidView(discord.ui.View):
         await interaction.response.send_message('This control requires the source server’s configured raid leader role.', ephemeral=True)
         return False
 
-    async def refresh_post(self, interaction: discord.Interaction):
-        if not await self.require_leader(interaction):
+    async def open_activity(self, interaction: discord.Interaction):
+        launch = getattr(interaction.response, 'launch_activity', None)
+        if launch is None:
+            await interaction.response.send_message(
+                'The in-Discord planner is unavailable. Use the clipboard button to open the browser planner.',
+                ephemeral=True)
             return
-        if not await self.raid_cog.check_signup(interaction):
-            return
-        raid_id = self.raid_cog.resolve_raid_id(interaction.message.id)
-        await interaction.response.defer(ephemeral=True)
-        await self.raid_cog.update_raid_post(raid_id, interaction.channel, delay=0)
-        planning = self.raid_cog.bot.get_cog('PlanningCog')
-        if planning and planning.plan(raid_id):
-            await planning.sync(raid_id)
-        await interaction.followup.send('Refreshed raid post and planner link.', ephemeral=True)
+        try:
+            await launch()
+        except discord.HTTPException:
+            done = getattr(interaction.response, 'is_done', None)
+            if done is not None and done():
+                return
+            await interaction.response.send_message(
+                'The in-Discord planner is unavailable. Use the clipboard button to open the browser planner.',
+                ephemeral=True)
 
     async def inbox_import(self, interaction: discord.Interaction):
         if not await self.require_leader(interaction):

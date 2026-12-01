@@ -353,7 +353,7 @@ class PlannerExportLinkTests(unittest.IsolatedAsyncioTestCase):
         planner_btn = next(c for c in view.children if c.custom_id == 'raid_view:vanguard')
         self.assertEqual(str(planner_btn.emoji), '\U0001F4CB')
         self.assertIsNone(planner_btn.label)
-        self.assertEqual(planner_btn.row, 1)
+        self.assertEqual(planner_btn.row, 0)
         self.assertEqual(planner_btn.style, discord.ButtonStyle.primary)
         planning.open_planner = AsyncMock()
         planner_i = NS()
@@ -365,23 +365,19 @@ class PlannerExportLinkTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(inbox_btn.label)
         self.assertEqual(inbox_btn.row, 0)
 
-        refresh_btn = next(c for c in view.children if getattr(c, 'custom_id', None) == 'raid_view:refresh')
-        self.assertEqual(str(refresh_btn.emoji), '\U0001F504')
-        self.assertIsNone(refresh_btn.label)
-        self.assertEqual(refresh_btn.row, 0)
+        activity_btn = next(c for c in view.children if c.custom_id == 'raid_view:activity')
+        self.assertEqual(activity_btn.label, 'Activity')
+        self.assertEqual(activity_btn.row, 0)
+        self.assertEqual(activity_btn.style, discord.ButtonStyle.primary)
+        activity_i = NS(response=NS(launch_activity=AsyncMock(), send_message=AsyncMock()))
+        await activity_btn.callback(activity_i)
+        activity_i.response.launch_activity.assert_awaited_once()
+        activity_i.response.send_message.assert_not_awaited()
+        failed = NS(response=NS(launch_activity=AsyncMock(side_effect=discord.HTTPException(NS(status=400, reason='no'), 'activities disabled')), send_message=AsyncMock()))
+        await activity_btn.callback(failed)
+        failed.response.send_message.assert_awaited_once()
 
         raid_cog.has_raid_leader_role = AsyncMock(return_value=True)
-        raid_cog.check_signup = AsyncMock(return_value=True)
-        raid_cog.update_raid_post = AsyncMock()
-        refresh_i = NS(
-            message=NS(id=100),
-            channel=NS(id=100),
-            user=NS(id=9), guild=NS(id=1),
-            response=NS(defer=AsyncMock()),
-            followup=NS(send=AsyncMock()),
-        )
-        await refresh_btn.callback(refresh_i)
-        raid_cog.update_raid_post.assert_awaited_once()
 
         interaction = NS(
             message=NS(id=100),

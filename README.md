@@ -232,13 +232,15 @@ Session JSON plus planner-link.txt containing the complete URL when it fits.
 
 ### Event controls and planned roster cards
 
-The leader row is Settings, Raid Import, Refresh. Each requires the configured
+The leader row is Settings, Raid Import, Plan, and Activity, plus Poll when the
+event can still become a poll. Settings and Raid Import require the configured
 raid-leader role in the event’s source server, including on mirrored posts.
 Organizer/admin status alone does not grant these controls; settings and import
-modals recheck the role when submitted. The signup row is ✅, ❌, Plan; opening
-Vanguard is available to participants. The two utility rows are consecutive, followed by three class rows.
-Plan, Raid Import and Refresh use blue buttons. Plan replies with the planner
+modals recheck the role when submitted. The signup row is ✅ and ❌. Plan and
+Activity are available to participants. The two utility rows are consecutive, followed by three class rows.
+Plan, Raid Import, and Activity use blue buttons. Plan replies with the planner
 link because Discord direct-link buttons cannot have a colored background.
+Activity asks Discord to open the in-Discord planner.
 Grima does not add signups to the event thread; members follow it themselves.
 The roster-edit button is removed; use Vanguard and Raid Import to edit plans.
 
