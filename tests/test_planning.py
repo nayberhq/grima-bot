@@ -365,17 +365,7 @@ class PlannerExportLinkTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(inbox_btn.label)
         self.assertEqual(inbox_btn.row, 0)
 
-        activity_btn = next(c for c in view.children if c.custom_id == 'raid_view:activity')
-        self.assertEqual(activity_btn.label, 'Activity')
-        self.assertEqual(activity_btn.row, 0)
-        self.assertEqual(activity_btn.style, discord.ButtonStyle.primary)
-        activity_i = NS(response=NS(launch_activity=AsyncMock(), send_message=AsyncMock()))
-        await activity_btn.callback(activity_i)
-        activity_i.response.launch_activity.assert_awaited_once()
-        activity_i.response.send_message.assert_not_awaited()
-        failed = NS(response=NS(launch_activity=AsyncMock(side_effect=discord.HTTPException(NS(status=400, reason='no'), 'activities disabled')), send_message=AsyncMock()))
-        await activity_btn.callback(failed)
-        failed.response.send_message.assert_awaited_once()
+        self.assertNotIn('raid_view:activity', [c.custom_id for c in view.children])
 
         raid_cog.has_raid_leader_role = AsyncMock(return_value=True)
 

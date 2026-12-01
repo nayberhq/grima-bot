@@ -22,9 +22,28 @@ for old in backups[:-14]:old.unlink()
 PY
   fi
 }
+install_tunnel() {
+  local token arch
+  token=$(python3 -c 'import json; print(json.load(open("/opt/grima/config.json")).get("ACTIVITY_TUNNEL_TOKEN") or "")')
+  [[ -n "$token" ]] || return 0
+  case "$(uname -m)" in
+    aarch64) arch=arm64 ;;
+    x86_64) arch=amd64 ;;
+    *) echo 'Activity tunnel needs 64-bit ARM or x86.' >&2; return 0 ;;
+  esac
+  if ! command -v cloudflared >/dev/null; then
+    curl -fsSL -o /tmp/cloudflared.deb "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${arch}.deb" \
+      && dpkg -i /tmp/cloudflared.deb \
+      || { echo 'cloudflared install failed. The bot is running; the activity API is only on 127.0.0.1:8787.' >&2; return 0; }
+  fi
+  cloudflared service uninstall >/dev/null 2>&1 || true
+  cloudflared service install "$token" \
+    || echo 'cloudflared service install failed. The bot is running; the activity API is only on 127.0.0.1:8787.' >&2
+}
 start() {
   docker run -d --name "$NAME" --restart unless-stopped \
     --log-opt max-size=10m --log-opt max-file=3 \
+    --publish 127.0.0.1:8787:8787 \
     --mount "type=bind,src=$ROOT/data,dst=/data" \
     --mount "type=bind,src=$ROOT/config.json,dst=/run/grima/config.json,readonly" \
     "$1"
@@ -109,6 +128,7 @@ for ((i=0;i<40;i++)); do
         [[ "$id" == "$CANDIDATE" || "$id" == "$OLD" ]] || docker rmi "$ref" >/dev/null 2>&1 || true
       done
     docker image prune -f >/dev/null 2>&1 || true
+    install_tunnel || true
     echo 'Grima connected and ready.'
     if [[ "$REBOOT" == 1 && -f /var/run/reboot-required ]]; then shutdown -r +1; fi
     exit 0

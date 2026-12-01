@@ -32,6 +32,9 @@ class CalendarCog(commands.Cog):
         self.upcoming_events = None
         self.cached_events_at = None
 
+    async def cog_load(self):
+        self.bot.add_view(CalendarActivityView(self))
+
     def is_raid_leader(self, user, guild):
         """True when this server has no raid leader role, or the member holds it."""
         if getattr(getattr(user, 'guild_permissions', None), 'administrator', False):
@@ -47,7 +50,7 @@ class CalendarCog(commands.Cog):
 
     async def post_calendar(self, guild_id, channel):
         embeds = self.calendar_embeds(guild_id)
-        msg = await channel.send(embeds=embeds)
+        msg = await channel.send(embeds=embeds, view=CalendarActivityView(self))
         ids = "{0}/{1}".format(channel.id, msg.id)
         upsert(self.conn, 'Settings', ['calendar'], [ids], ['guild_id'], [guild_id])
         self.conn.commit()
@@ -74,7 +77,7 @@ class CalendarCog(commands.Cog):
 
         embeds = self.calendar_embeds(guild_id)
         try:
-            await msg.edit(embeds=embeds)
+            await msg.edit(embeds=embeds, view=CalendarActivityView(self))
             guild = self.bot.get_guild(guild_id) if hasattr(self.bot, 'get_guild') else None
             if guild:
                 await self.ensure_calendar_event(guild)
@@ -239,6 +242,29 @@ class CalendarCog(commands.Cog):
         embed.set_footer(text=_("Last updated"))
         embed.timestamp = datetime.now()
         return embed
+
+    def activity_raids(self, guild_id):
+        """Scheduled runs a leader can open from the calendar activity. Open polls are excluded."""
+        return self.bot.conn.execute('''
+            SELECT DISTINCT raid_id, name, tier, time, guild_id FROM (
+                SELECT r.raid_id, r.name, r.tier, r.time, r.guild_id FROM Raids r
+                LEFT JOIN SharedEvents e USING (raid_id) WHERE r.guild_id=?
+                AND (e.raid_id IS NULL OR (e.cancelled=0 AND r.time+e.duration>CAST(strftime('%s','now') AS INTEGER)))
+                AND NOT EXISTS (SELECT 1 FROM EventPolls p WHERE p.raid_id=r.raid_id AND p.resolved=0)
+                UNION
+                SELECT r.raid_id, r.name, r.tier, r.time, r.guild_id
+                FROM EventCopies c JOIN Raids r USING (raid_id) JOIN SharedEvents e USING (raid_id)
+                WHERE c.guild_id=? AND r.guild_id!=? AND e.cancelled=0
+                AND r.time+e.duration>CAST(strftime('%s','now') AS INTEGER)
+                AND NOT EXISTS (SELECT 1 FROM EventPolls p WHERE p.raid_id=r.raid_id AND p.resolved=0)
+                UNION
+                SELECT r.raid_id, r.name, r.tier, r.time, r.guild_id
+                FROM WatchCalendar w JOIN Raids r USING (raid_id) JOIN SharedEvents e USING (raid_id)
+                WHERE w.guild_id=? AND r.guild_id!=? AND e.cancelled=0
+                AND r.time+e.duration>CAST(strftime('%s','now') AS INTEGER)
+                AND NOT EXISTS (SELECT 1 FROM EventCopies c WHERE c.raid_id=r.raid_id AND c.guild_id=w.guild_id)
+                AND NOT EXISTS (SELECT 1 FROM EventPolls p WHERE p.raid_id=r.raid_id AND p.resolved=0)
+            ) ORDER BY time''', (guild_id, guild_id, guild_id, guild_id, guild_id)).fetchall()
 
     def calendar_embeds(self, guild_id):
         raids = self._calendar_raids(guild_id)
@@ -502,6 +528,37 @@ class CalendarCog(commands.Cog):
         await interaction.response.send_message(_("Waiting for lotro.com to respond..."))
         events = await self.events_embed(interaction.guild_id)
         await interaction.edit_original_response(content='', embed=events)
+
+
+class CalendarActivityView(discord.ui.View):
+    """One activity launch on the calendar message. Forum posts cannot host an Activity."""
+
+    def __init__(self, cog):
+        super().__init__(timeout=None)
+        self.cog = cog
+
+    @discord.ui.button(label='Activity', style=discord.ButtonStyle.primary, custom_id='calendar:activity')
+    async def activity(self, interaction: discord.Interaction, button: discord.ui.Button):
+        guild = interaction.guild
+        if guild is None or not self.cog.is_raid_leader(interaction.user, guild):
+            await interaction.response.send_message(
+                'This control requires the configured raid leader role.', ephemeral=True)
+            return
+        launch = getattr(interaction.response, 'launch_activity', None)
+        if launch is None:
+            await interaction.response.send_message(
+                'Activities launch from a normal text channel. This calendar channel cannot open one.',
+                ephemeral=True)
+            return
+        try:
+            await launch()
+        except discord.HTTPException:
+            done = getattr(interaction.response, 'is_done', None)
+            if done is not None and done():
+                return
+            await interaction.response.send_message(
+                'Activities launch from a normal text channel. This calendar channel cannot open one.',
+                ephemeral=True)
 
 
 async def setup(bot):

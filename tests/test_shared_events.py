@@ -600,16 +600,17 @@ class EventTests(unittest.IsolatedAsyncioTestCase):
     async def test_button_rows_order_and_denied_leader_callbacks(self):
         self.raids.class_emojis = [discord.PartialEmoji(name=f'Class{n}',id=123456789012345678+n) for n in range(12)]
         view = RaidView(self.raids, planner_url='https://nayberhq.github.io/vanguard-raid-planner/')
-        self.assertEqual([c.custom_id for c in view.children if c.row==0], ['raid_view:settings','raid_view:import','raid_view:vanguard','raid_view:activity','raid_view:poll'])
+        self.assertEqual([c.custom_id for c in view.children if c.row==0], ['raid_view:settings','raid_view:import','raid_view:vanguard','raid_view:poll'])
         self.assertEqual([c.custom_id for c in view.children if c.row==1], ['raid_view:check','raid_view:cancel'])
         self.assertNotIn('raid_view:select', [c.custom_id for c in view.children])
         self.assertNotIn('raid_view:refresh', [c.custom_id for c in view.children])
-        self.assertEqual([len([c for c in view.children if c.row==row]) for row in range(5)], [5,2,4,4,4])
-        for cid in ('raid_view:vanguard','raid_view:import','raid_view:activity'):
+        self.assertNotIn('raid_view:activity', [c.custom_id for c in view.children])
+        self.assertEqual([len([c for c in view.children if c.row==row]) for row in range(5)], [4,2,4,4,4])
+        for cid in ('raid_view:vanguard','raid_view:import'):
             self.assertEqual(next(c for c in view.children if c.custom_id==cid).style, discord.ButtonStyle.primary)
 
         self.raids.has_raid_leader_role = AsyncMock(return_value=False)
-        i=NS(user=NS(id=9),guild=self.guilds[1],message=NS(id=100),response=NS(send_message=AsyncMock(),send_modal=AsyncMock(),defer=AsyncMock(),launch_activity=AsyncMock()))
+        i=NS(user=NS(id=9),guild=self.guilds[1],message=NS(id=100),response=NS(send_message=AsyncMock(),send_modal=AsyncMock(),defer=AsyncMock()))
         for cid in ('raid_view:settings','raid_view:import'):
             i.response.send_message.reset_mock()
             await next(c for c in view.children if c.custom_id==cid).callback(i)
@@ -617,10 +618,6 @@ class EventTests(unittest.IsolatedAsyncioTestCase):
         i.response.send_message.reset_mock()
         await next(c for c in view.children if c.custom_id=='raid_view:vanguard').callback(i)
         self.assertIn('unavailable', i.response.send_message.await_args.args[0])
-        i.response.send_message.reset_mock()
-        await next(c for c in view.children if c.custom_id=='raid_view:activity').callback(i)
-        i.response.launch_activity.assert_awaited_once()
-        i.response.send_message.assert_not_awaited()
         i.response.send_modal.assert_not_awaited()
         from raid_cog import ConfigureModal
         self.cog.store.write("UPDATE Raids SET boss=? WHERE raid_id=100", ("Line one\nLine two",))

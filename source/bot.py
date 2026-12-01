@@ -73,6 +73,8 @@ class Bot(commands.Bot):
         # Check for twitter auth
         self.twitter_token = read_config_key(config, 'TWITTER_TOKEN', False)
         self.twitter_id = read_config_key(config, 'TWITTER_ID', False)
+        self.activity_client_secret = config.get('ACTIVITY_CLIENT_SECRET') or os.environ.get('ACTIVITY_CLIENT_SECRET')
+        self.activity_client_id = config.get('ACTIVITY_CLIENT_ID') or os.environ.get('ACTIVITY_CLIENT_ID')
 
         language = read_config_key(config, 'LANGUAGE', False)
         if language == 'fr':
@@ -169,6 +171,13 @@ class Bot(commands.Bot):
 
         if not hasattr(self,'ready_monitor') or self.ready_monitor.done():
             self.ready_monitor=asyncio.create_task(self.monitor_readiness())
+        if self.activity_client_secret and not getattr(self, '_activity_api', None):
+            from activity_api import ActivityAPI
+            self._activity_api = ActivityAPI(self, self.activity_client_secret, self.activity_client_id)
+            try:
+                await self._activity_api.serve()
+            except OSError:
+                self.logger.exception('Activity API failed to listen. The calendar button can still launch Discord.')
 
     async def monitor_readiness(self):
         while not self.is_closed():
