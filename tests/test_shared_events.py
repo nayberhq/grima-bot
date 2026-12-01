@@ -1607,6 +1607,61 @@ class EventTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('On by default', view.embed().description)
         self.assertIn('Off by default', view.embed().description)
 
+    async def test_settings_pages_open_through_the_last_page(self):
+        from setup_editor import SetupDraft, SetupEditorView
+        draft = SetupDraft()
+        draft.raid_forum_id = 10
+        draft.announcement_id = 12
+        draft.panel_id = 13
+        draft.leader_role_id = 20
+        draft.kin_role_id = 21
+        draft.calendar_id = 30
+        draft.rss_id = 31
+        draft.server_timezone = 'America/Los_Angeles'
+        draft.description_template_preview = 'Bring consumables.'
+        view = SetupEditorView(self.cog, 9, draft, guild_id=1)
+        interaction = NS(user=NS(id=9), response=NS(edit_message=AsyncMock(), send_message=AsyncMock()), followup=NS(send=AsyncMock()))
+        for expected in range(1, 6):
+            nxt = next(child for child in view.children if getattr(child, 'label', None) == 'Next')
+            await nxt.callback(interaction)
+            self.assertEqual(view.page, expected)
+            self.assertIn(f'page {expected + 1}/6', view.embed().description)
+            self.assertIs(view.children[0].view, view)
+        self.assertIn('Bring consumables.', view.embed().fields[0].value)
+        self.assertIn('How to write the template message', [field.name for field in view.embed().fields])
+        back = next(child for child in view.children if getattr(child, 'label', None) == 'Back')
+        await back.callback(interaction)
+        self.assertEqual(view.page, 4)
+        self.assertIn('page 5/6', view.embed().description)
+
+    async def test_failed_settings_page_keeps_the_buttons_that_are_still_showing(self):
+        from setup_editor import SetupDraft, SetupEditorView
+        draft = SetupDraft()
+        draft.raid_forum_id = 10
+        draft.announcement_id = 12
+        draft.panel_id = 13
+        view = SetupEditorView(self.cog, 9, draft, guild_id=1)
+        view.page = 4
+        view.reload()
+        shown = list(view.children)
+        real_embed = view.embed
+
+        def explode():
+            if view.page == 5:
+                raise RuntimeError('template preview failed')
+            return real_embed()
+
+        view.embed = explode
+        interaction = NS(user=NS(id=9), response=NS(edit_message=AsyncMock(), send_message=AsyncMock(), is_done=lambda: False), followup=NS(send=AsyncMock()))
+        nxt = next(child for child in shown if getattr(child, 'label', None) == 'Next')
+        await nxt.callback(interaction)
+        self.assertEqual(view.page, 4)
+        self.assertEqual(view.children, shown)
+        self.assertIs(shown[0].view, view)
+        interaction.response.edit_message.assert_not_awaited()
+        interaction.response.send_message.assert_awaited()
+        self.assertIn('template preview failed', interaction.response.send_message.await_args.args[0])
+
     async def test_clearing_a_channel_menu_unsets_it(self):
         from setup_editor import SetupDraft, SetupEditorView
         draft = SetupDraft()

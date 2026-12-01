@@ -285,7 +285,7 @@ class SetupEditorView(discord.ui.View):
             body += '\nThe menu shows one channel. The X stops watching that one. `/watch` changes the rest.'
             embed.add_field(name=f'Watch channels ({len(mentions)})', value=body, inline=False)
         if self.page == len(self.PAGE_TITLES) - 1:
-            preview = d.description_template_preview.strip()
+            preview = (self.draft.description_template_preview or '').strip()
             if preview:
                 snippet = preview if len(preview) <= 200 else preview[:197] + '…'
                 embed.add_field(name='Saved template', value=snippet, inline=False)
@@ -591,20 +591,43 @@ class SetupEditorView(discord.ui.View):
         control.callback = chosen
         self.add_item(control)
 
+    def _restore_children(self, page, children):
+        """Put the controls Discord is still showing back on this view.
+
+        reload() clears every item, which drops the view pointer Discord uses to
+        dispatch the buttons still on the message. A failed page turn has to put
+        those buttons back or the next click is ignored.
+        """
+        self.page = page
+        self.clear_items()
+        for child in children:
+            self.add_item(child)
+
+    async def _show_page(self, interaction, page: int):
+        previous_page = self.page
+        previous_children = list(self.children)
+        self.page = page
+        try:
+            self.reload()
+            await interaction.response.edit_message(embed=self.embed(), view=self)
+        except Exception as exc:
+            self._restore_children(previous_page, previous_children)
+            message = f'Could not open that page: {exc}'[:500]
+            if interaction.response.is_done():
+                await interaction.followup.send(message, ephemeral=True)
+            else:
+                await interaction.response.send_message(message, ephemeral=True)
+
     def _nav_row(self):
         back = discord.ui.Button(label='Back', style=discord.ButtonStyle.secondary, row=4, disabled=self.page == 0)
         nxt = discord.ui.Button(label='Next', style=discord.ButtonStyle.primary, row=4, disabled=self.page >= len(self.PAGE_TITLES) - 1)
         save = discord.ui.Button(label='Save', style=discord.ButtonStyle.success, row=4)
 
         async def go_back(i: discord.Interaction):
-            self.page -= 1
-            self.reload()
-            await i.response.edit_message(embed=self.embed(), view=self)
+            await self._show_page(i, self.page - 1)
 
         async def go_next(i: discord.Interaction):
-            self.page += 1
-            self.reload()
-            await i.response.edit_message(embed=self.embed(), view=self)
+            await self._show_page(i, self.page + 1)
 
         async def do_save(i: discord.Interaction):
             await i.response.defer(ephemeral=True)
