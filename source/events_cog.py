@@ -2591,9 +2591,9 @@ class PollVoteView(discord.ui.View):
         )
         self.vote_menu.callback = self.vote
         self.add_item(self.vote_menu)
-        announce = discord.ui.Button(label='Announce', style=discord.ButtonStyle.secondary, custom_id='poll:announce', row=1)
+        announce = discord.ui.Button(emoji='\U0001F4E3', style=discord.ButtonStyle.secondary, custom_id='poll:announce', row=1)
         announce.callback = self.announce
-        profile = discord.ui.Button(label='Profile', style=discord.ButtonStyle.secondary, custom_id='poll:profile', row=1)
+        profile = discord.ui.Button(emoji='\U0001F464', style=discord.ButtonStyle.secondary, custom_id='poll:profile', row=1)
         profile.callback = self.profile
         self.add_item(announce)
         self.add_item(profile)

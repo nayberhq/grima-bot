@@ -232,26 +232,26 @@ Session JSON plus planner-link.txt containing the complete URL when it fits.
 
 ### Event controls and planned roster cards
 
-The leader row is Settings, Raid Import, and Plan, plus Poll when the event can
-still become a poll. Settings and Raid Import require the configured
-raid-leader role in the event’s source server, including on mirrored posts.
-Organizer/admin status alone does not grant these controls; settings and import
-modals recheck the role when submitted. The signup row is ✅ and ❌. Plan is
-available to participants. The two utility rows are consecutive, followed by three class rows.
+The leader row is Settings, Raid Import, Plan, a ballot box when the event can
+still become a poll, and a megaphone to post the announcement. Settings, Raid
+Import, and the megaphone require the configured raid-leader role in the event’s
+source server, including on mirrored posts. Organizer/admin status alone does
+not grant these controls; settings and import modals recheck the role when
+submitted. The signup row is ✅, ❌, and a person button that opens your profile.
+Plan is available to participants. The two utility rows are consecutive, followed by three class rows.
 Plan and Raid Import use blue buttons. Plan replies with the planner
 link because Discord direct-link buttons cannot have a colored background.
-The calendar message in a text channel has an Activity button for raid leaders.
-Discord cannot open an Activity from a forum post, so the event post does not have one.
+The calendar message has Subscribe, which grants the Raider role, and Profile.
 
 ### In-Discord planner
 
-The calendar Activity button opens Vanguard inside Discord. The planner page asks Grima for the scheduled raids, and Publish writes the plan back. Set these in the private config, not in git:
+The calendar no longer launches an Activity. The planner API is still available for a host that is wired up separately. Set these in the private config, not in git:
 
 - `ACTIVITY_CLIENT_SECRET`: the Discord application’s OAuth client secret.
 - `ACTIVITY_CLIENT_ID`: optional; defaults to the bot’s application id.
 - `ACTIVITY_TUNNEL_TOKEN`: a Cloudflare tunnel token whose public hostname points at `http://127.0.0.1:8787`.
 
-On the Discord application, enable Activities, set the Entry Point command handler to the app, and map the activity root to the planner host and `/api` to the tunnel hostname. The planner itself has to be served from the root of that host. The API listens on port 8787 inside the bot container, published only on the Pi’s loopback. Without the secret, the button can still launch Discord, but the planner has no roster to load.
+On the Discord application, enable Activities, set the Entry Point command handler to the app, and map the activity root to the planner host and `/api` to the tunnel hostname. The planner itself has to be served from the root of that host. The API listens on port 8787 inside the bot container, published only on the Pi’s loopback.
 Grima does not add signups to the event thread; members follow it themselves.
 The roster-edit button is removed; use Vanguard and Raid Import to edit plans.
 

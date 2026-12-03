@@ -38,9 +38,27 @@ class CalendarCog(commands.Cog):
         self.time_cog = bot.get_cog('TimeCog')
         self.upcoming_events = None
         self.cached_events_at = None
+        self._calendars_refreshed = False
 
     async def cog_load(self):
-        self.bot.add_view(CalendarActivityView(self))
+        self.bot.add_view(CalendarView(self))
+
+    @commands.Cog.listener()
+    async def on_ready(self):
+        if self._calendars_refreshed:
+            return
+        self._calendars_refreshed = True
+        await self.refresh_saved_calendars()
+
+    async def refresh_saved_calendars(self):
+        """Replace the calendar buttons on messages saved before this version."""
+        try:
+            rows = self.conn.execute(
+                "SELECT guild_id FROM Settings WHERE calendar IS NOT NULL AND calendar != ''").fetchall()
+        except sqlite3.OperationalError:
+            return
+        for (guild_id,) in rows:
+            await self.update_calendar(guild_id)
 
     def is_raid_leader(self, user, guild):
         """True when this server has no raid leader role, or the member holds it."""
@@ -57,7 +75,7 @@ class CalendarCog(commands.Cog):
 
     async def post_calendar(self, guild_id, channel):
         embeds = self.calendar_embeds(guild_id)
-        msg = await channel.send(embeds=embeds, view=CalendarActivityView(self))
+        msg = await channel.send(embeds=embeds, view=CalendarView(self))
         ids = "{0}/{1}".format(channel.id, msg.id)
         upsert(self.conn, 'Settings', ['calendar'], [ids], ['guild_id'], [guild_id])
         self.conn.commit()
@@ -85,7 +103,7 @@ class CalendarCog(commands.Cog):
 
         embeds = self.calendar_embeds(guild_id)
         try:
-            await msg.edit(embeds=embeds, view=CalendarActivityView(self))
+            await msg.edit(embeds=embeds, view=CalendarView(self))
             await self.notify_raiders(guild_id, chn)
             guild = self.bot.get_guild(guild_id) if hasattr(self.bot, 'get_guild') else None
             if guild:
@@ -629,35 +647,35 @@ class CalendarCog(commands.Cog):
         await interaction.edit_original_response(content='', embed=events)
 
 
-class CalendarActivityView(discord.ui.View):
-    """One activity launch on the calendar message. Forum posts cannot host an Activity."""
+class CalendarView(discord.ui.View):
+    """Subscribe and Profile on the calendar message."""
 
     def __init__(self, cog):
         super().__init__(timeout=None)
         self.cog = cog
 
-    @discord.ui.button(label='Activity', style=discord.ButtonStyle.primary, custom_id='calendar:activity')
-    async def activity(self, interaction: discord.Interaction, button: discord.ui.Button):
+    @discord.ui.button(label='Subscribe', style=discord.ButtonStyle.primary, custom_id='calendar:subscribe')
+    async def subscribe(self, interaction: discord.Interaction, button: discord.ui.Button):
+        from command_panel import grant_raider_role
         guild = interaction.guild
-        if guild is None or not self.cog.is_raid_leader(interaction.user, guild):
-            await interaction.response.send_message(
-                'This control requires the configured raid leader role.', ephemeral=True)
+        if guild is None:
+            await interaction.response.send_message('Open this from a server calendar.', ephemeral=True)
             return
-        launch = getattr(interaction.response, 'launch_activity', None)
-        if launch is None:
+        role_id = select_one(self.cog.conn, 'Settings', ['raider_role'], ['guild_id'], [guild.id])
+        if not role_id:
             await interaction.response.send_message(
-                'Activities launch from a normal text channel. This calendar channel cannot open one.',
-                ephemeral=True)
+                'Set a Raider role in /settings before subscribing.', ephemeral=True)
             return
-        try:
-            await launch()
-        except discord.HTTPException:
-            done = getattr(interaction.response, 'is_done', None)
-            if done is not None and done():
-                return
-            await interaction.response.send_message(
-                'Activities launch from a normal text channel. This calendar channel cannot open one.',
-                ephemeral=True)
+        note = await grant_raider_role(self.cog.bot, interaction.user, guild)
+        if note:
+            await interaction.response.send_message(note, ephemeral=True)
+            return
+        await interaction.response.send_message('You are subscribed to calendar notices.', ephemeral=True)
+
+    @discord.ui.button(label='Profile', style=discord.ButtonStyle.secondary, custom_id='calendar:profile')
+    async def profile(self, interaction: discord.Interaction, button: discord.ui.Button):
+        from command_panel import open_profile
+        await open_profile(self.cog.bot, interaction)
 
 
 async def setup(bot):

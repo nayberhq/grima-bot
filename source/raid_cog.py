@@ -858,17 +858,17 @@ class RaidView(discord.ui.View):
     async def green_check(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.sign_up_all(interaction)
 
-    @discord.ui.button(label='Announce', style=discord.ButtonStyle.secondary, custom_id='raid_view:announce', row=0)
+    @discord.ui.button(emoji='\U0001F4E3', style=discord.ButtonStyle.secondary, custom_id='raid_view:announce', row=0)
     async def announce(self, interaction: discord.Interaction, button: discord.ui.Button):
         await announce_from_event(self.raid_cog, interaction)
 
-    @discord.ui.button(label='Profile', style=discord.ButtonStyle.secondary, custom_id='raid_view:profile', row=1)
+    @discord.ui.button(emoji='\U0001F464', style=discord.ButtonStyle.secondary, custom_id='raid_view:profile', row=1)
     async def profile(self, interaction: discord.Interaction, button: discord.ui.Button):
         await open_event_profile(self.raid_cog, interaction)
 
     def _init_planner_buttons(self, raid_id=None, planner_url=None, show_poll=True):
         if show_poll:
-            poll_btn = discord.ui.Button(label='Poll', style=discord.ButtonStyle.secondary, custom_id='raid_view:poll', row=0)
+            poll_btn = discord.ui.Button(emoji='\U0001F5F3', style=discord.ButtonStyle.secondary, custom_id='raid_view:poll', row=0)
             poll_btn.callback = self.convert_poll
             self.add_item(poll_btn)
         btn = discord.ui.Button(emoji="\U0001F4CB", style=discord.ButtonStyle.primary, custom_id='raid_view:vanguard', row=0)
@@ -1111,11 +1111,11 @@ class CreepView(discord.ui.View):
     async def red_cancel(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.sign_up_cancel(interaction)
 
-    @discord.ui.button(label='Announce', style=discord.ButtonStyle.secondary, custom_id='creep_view:announce', row=3)
+    @discord.ui.button(emoji='\U0001F4E3', style=discord.ButtonStyle.secondary, custom_id='creep_view:announce', row=3)
     async def announce(self, interaction: discord.Interaction, button: discord.ui.Button):
         await announce_from_event(self.raid_cog, interaction)
 
-    @discord.ui.button(label='Profile', style=discord.ButtonStyle.secondary, custom_id='creep_view:profile', row=3)
+    @discord.ui.button(emoji='\U0001F464', style=discord.ButtonStyle.secondary, custom_id='creep_view:profile', row=3)
     async def profile(self, interaction: discord.Interaction, button: discord.ui.Button):
         await open_event_profile(self.raid_cog, interaction)
 

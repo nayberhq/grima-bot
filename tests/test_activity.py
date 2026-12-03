@@ -57,29 +57,48 @@ def schema(conn):
 
 
 class CalendarButtonTests(unittest.IsolatedAsyncioTestCase):
-    async def test_activity_button_is_limited_to_raid_leaders(self):
+    async def test_subscribe_grants_the_raider_role_and_profile_opens(self):
         load_bot_modules()
-        from calendar_cog import CalendarActivityView
-        denied = CalendarActivityView(NS(is_raid_leader=lambda user, guild: False))
-        interaction = NS(guild=NS(id=1), user=NS(id=9, roles=[]),
-                         response=NS(send_message=AsyncMock(), launch_activity=AsyncMock()))
-        await denied.children[0].callback(interaction)
-        interaction.response.send_message.assert_awaited_once()
-        interaction.response.launch_activity.assert_not_awaited()
+        from calendar_cog import CalendarView
+        from command_panel import ProfileView
+        conn = sqlite3.connect(':memory:')
+        self.addCleanup(conn.close)
+        conn.execute('CREATE TABLE Settings (guild_id integer primary key, raider_role integer)')
+        conn.execute('CREATE TABLE Timezone (player_id integer primary key, timezone text)')
+        conn.execute('INSERT INTO Settings VALUES (1, 44)')
+        role = NS(id=44)
+        member = NS(id=9, roles=[], add_roles=AsyncMock())
+        guild = NS(id=1, get_role=lambda role_id: role if role_id == 44 else None)
+        bot = NS(conn=conn, role_names=(), get_cog=lambda name: panel if name == 'CommandPanel' else None)
+        panel = NS(bot=bot)
+        view = CalendarView(NS(conn=conn, bot=bot))
+        ids = [child.custom_id for child in view.children]
+        self.assertEqual(ids, ['calendar:subscribe', 'calendar:profile'])
+        interaction = NS(
+            guild=guild, guild_id=1, user=member,
+            response=NS(send_message=AsyncMock()), followup=NS(send=AsyncMock()))
+        subscribe = next(child for child in view.children if child.custom_id == 'calendar:subscribe')
+        await subscribe.callback(interaction)
+        member.add_roles.assert_awaited_once_with(role, reason='Grima profile')
+        self.assertIn('subscribed', interaction.response.send_message.await_args.args[0])
 
-        opened = CalendarActivityView(NS(is_raid_leader=lambda user, guild: True))
-        allowed = NS(guild=NS(id=1), user=NS(id=9),
-                     response=NS(send_message=AsyncMock(), launch_activity=AsyncMock()))
-        await opened.children[0].callback(allowed)
-        allowed.response.launch_activity.assert_awaited_once()
-        allowed.response.send_message.assert_not_awaited()
+        member.roles = [role]
+        member.add_roles.reset_mock()
+        interaction.response.send_message.reset_mock()
+        await subscribe.callback(interaction)
+        member.add_roles.assert_not_awaited()
+        self.assertIn('subscribed', interaction.response.send_message.await_args.args[0])
 
-        failed = NS(guild=NS(id=1), user=NS(id=9), response=NS(
-            send_message=AsyncMock(),
-            launch_activity=AsyncMock(side_effect=discord.HTTPException(NS(status=400, reason='no'), 'threads'))))
-        await opened.children[0].callback(failed)
-        failed.response.send_message.assert_awaited_once()
-        self.assertIn('text channel', failed.response.send_message.await_args.args[0])
+        conn.execute('UPDATE Settings SET raider_role=NULL')
+        interaction.response.send_message.reset_mock()
+        await subscribe.callback(interaction)
+        self.assertIn('/settings', interaction.response.send_message.await_args.args[0])
+
+        interaction.response.send_message.reset_mock()
+        await next(child for child in view.children if child.custom_id == 'calendar:profile').callback(interaction)
+        opened = interaction.response.send_message.await_args.kwargs['view']
+        self.assertIsInstance(opened, ProfileView)
+        self.assertEqual(opened.user_id, 9)
 
 
 class ActivityApiTests(unittest.IsolatedAsyncioTestCase):

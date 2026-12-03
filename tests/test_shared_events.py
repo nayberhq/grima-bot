@@ -609,6 +609,9 @@ class EventTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('raid_view:refresh', [c.custom_id for c in view.children])
         self.assertNotIn('raid_view:activity', [c.custom_id for c in view.children])
         self.assertEqual([len([c for c in view.children if c.row==row]) for row in range(5)], [5,3,4,4,4])
+        self.assertEqual(str(next(c for c in view.children if c.custom_id=='raid_view:poll').emoji), '\U0001F5F3')
+        self.assertEqual(str(next(c for c in view.children if c.custom_id=='raid_view:announce').emoji), '\U0001F4E3')
+        self.assertEqual(str(next(c for c in view.children if c.custom_id=='raid_view:profile').emoji), '\U0001F464')
         for cid in ('raid_view:vanguard','raid_view:import'):
             self.assertEqual(next(c for c in view.children if c.custom_id==cid).style, discord.ButtonStyle.primary)
 
