@@ -197,11 +197,11 @@ class EventTests(unittest.IsolatedAsyncioTestCase):
         self.raids.specs = ['', 'Red', 'Blue', 'Red_Blue', 'Yellow']
         self.raids.calendar_cog = NS(update_calendar=AsyncMock(), ensure_calendar_event=AsyncMock(),
             is_raid_leader=lambda member, guild: getattr(member, 'leader', False))
-        cogs = {'RaidCog': self.raids, 'TimeCog': NS(get_server_timezone=lambda guild_id: 'UTC')}
+        self.cogs = {'RaidCog': self.raids, 'TimeCog': NS(get_server_timezone=lambda guild_id: 'UTC')}
         self.bot = NS(conn=self.conn, get_channel=lambda cid: self.channels.get(cid),
-            get_guild=lambda gid: self.guilds.get(gid), get_cog=lambda name: cogs.get(name), add_view=Mock())
+            get_guild=lambda gid: self.guilds.get(gid), get_cog=lambda name: self.cogs.get(name), add_view=Mock())
         self.cog = EventsCog(self.bot)
-        cogs['EventsCog'] = self.cog
+        self.cogs['EventsCog'] = self.cog
         self.raids.bot = self.bot
         self.raids.event_store = self.cog.store
         insert_raid(self.cog.store)
@@ -412,7 +412,8 @@ class EventTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('raid poll', self.channels[800].send.call_args.args[0])
         self.assertIsNone(self.cog.store.event(100)['share_token'])
         await self.cog.reconcile(100, start - POLL_LEAD)
-        await network.tick()
+        self.cogs['NetworkCog'] = network
+        self.assertEqual(await self.cog.announce_event(100), 'Announcement sent.')
         self.assertEqual(self.channels[800].send.await_count, 2)
         self.assertIn('mirrorkey', self.channels[800].send.call_args.args[0])
 
@@ -452,7 +453,8 @@ class EventTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(int(event['time']), start)
         self.assertFalse(self.cog.store.poll_open(100))
         self.assertTrue(event['share_token'])
-        await network.tick()
+        self.cogs['NetworkCog'] = network
+        self.assertEqual(await self.cog.announce_event(100), 'Announcement sent.')
         self.assertIn('mirrorkey', self.channels[800].send.call_args.args[0])
 
     async def test_time_poll_becomes_content_poll_before_the_event(self):
@@ -500,7 +502,8 @@ class EventTests(unittest.IsolatedAsyncioTestCase):
         event = self.cog.store.event(100)
         self.assertEqual(event['name'], 'Garden')
         self.assertTrue(event['share_token'])
-        await network.tick()
+        self.cogs['NetworkCog'] = network
+        self.assertEqual(await self.cog.announce_event(100), 'Announcement sent.')
         self.assertIn('mirrorkey', self.channels[800].send.call_args.args[0])
 
     async def test_open_time_poll_stays_off_the_calendar(self):
@@ -600,12 +603,12 @@ class EventTests(unittest.IsolatedAsyncioTestCase):
     async def test_button_rows_order_and_denied_leader_callbacks(self):
         self.raids.class_emojis = [discord.PartialEmoji(name=f'Class{n}',id=123456789012345678+n) for n in range(12)]
         view = RaidView(self.raids, planner_url='https://nayberhq.github.io/vanguard-raid-planner/')
-        self.assertEqual([c.custom_id for c in view.children if c.row==0], ['raid_view:settings','raid_view:import','raid_view:vanguard','raid_view:poll'])
-        self.assertEqual([c.custom_id for c in view.children if c.row==1], ['raid_view:check','raid_view:cancel'])
+        self.assertEqual([c.custom_id for c in view.children if c.row==0], ['raid_view:settings','raid_view:import','raid_view:vanguard','raid_view:poll','raid_view:announce'])
+        self.assertEqual([c.custom_id for c in view.children if c.row==1], ['raid_view:check','raid_view:cancel','raid_view:profile'])
         self.assertNotIn('raid_view:select', [c.custom_id for c in view.children])
         self.assertNotIn('raid_view:refresh', [c.custom_id for c in view.children])
         self.assertNotIn('raid_view:activity', [c.custom_id for c in view.children])
-        self.assertEqual([len([c for c in view.children if c.row==row]) for row in range(5)], [4,2,4,4,4])
+        self.assertEqual([len([c for c in view.children if c.row==row]) for row in range(5)], [5,3,4,4,4])
         for cid in ('raid_view:vanguard','raid_view:import'):
             self.assertEqual(next(c for c in view.children if c.custom_id==cid).style, discord.ButtonStyle.primary)
 
@@ -831,11 +834,13 @@ class EventTests(unittest.IsolatedAsyncioTestCase):
         self.channels[800]=NS(id=800,send=AsyncMock(return_value=NS(id=801)))
         self.cog.store.write('INSERT INTO NetworkSettings VALUES (1,800)')
         network=NetworkCog(self.bot)
+        self.cogs['NetworkCog'] = network
         await network.tick();await network.tick()
-        self.channels[800].send.assert_awaited_once()
+        self.channels[800].send.assert_not_awaited()
+        self.assertEqual(await self.cog.announce_event(100), 'Announcement sent.')
         self.assertIn('mirrorkey:',self.channels[800].send.call_args.args[0])
         self.cog.store.touch(100)
-        await network.tick()
+        self.assertEqual(await self.cog.announce_event(100), 'This event was already announced.')
         self.channels[800].send.assert_awaited_once()
 
     async def test_announcement_draft_waits_for_manual_publish(self):
@@ -868,7 +873,8 @@ class EventTests(unittest.IsolatedAsyncioTestCase):
         message=NS(id=801,publish=AsyncMock())
         self.channels[800]=NS(id=800,send=AsyncMock(return_value=message))
         self.cog.store.write('INSERT INTO NetworkSettings VALUES (1,800)')
-        await NetworkCog(self.bot).tick()
+        self.cogs['NetworkCog'] = NetworkCog(self.bot)
+        self.assertEqual(await self.cog.announce_event(100), 'Announcement sent.')
         self.channels[800].send.assert_awaited_once()
         message.publish.assert_not_awaited()
 
@@ -1180,6 +1186,7 @@ class EventTests(unittest.IsolatedAsyncioTestCase):
                 yield
         watch_ch.history = empty_history
         leader_role = NS(id=55, mention='<@&55>')
+        raider_role = NS(id=44, mention='<@&44>')
         kin_role = NS(id=66, mention='<@&66>')
 
         ok2, ok_embed = await self.cog.smoke_test_and_apply_setup(
@@ -1190,6 +1197,7 @@ class EventTests(unittest.IsolatedAsyncioTestCase):
             voice_category=voice_cat,
             watch_channel=watch_ch,
             leader_role=leader_role,
+            raider_role=raider_role,
             kin_role=kin_role,
             kin_icon='🛡️',
             server_timezone='America/New_York',
@@ -1200,7 +1208,8 @@ class EventTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.cog.store.settings(1)['voice_category_id'], 11)
         self.assertEqual(self.cog.store.one('SELECT push_id FROM NetworkSettings WHERE guild_id=1')['push_id'], 12)
         self.assertEqual(self.cog.store.one('SELECT source_channel_id FROM EventWatches WHERE guild_id=1')['source_channel_id'], 14)
-        self.assertEqual(self.conn.execute('SELECT raid_leader, priority, server FROM Settings WHERE guild_id=1').fetchone(), (55, 66, 'America/New_York'))
+        self.assertEqual(self.conn.execute('SELECT raid_leader, raider_role, priority, server FROM Settings WHERE guild_id=1').fetchone(), (55, 44, 66, 'America/New_York'))
+        self.assertIn('**Raider Role:** <@&44>', ok_embed.description)
         self.assertEqual(len(self.cog.store.rows('SELECT * FROM CreationPanels WHERE guild_id=1')), 9)
 
     async def test_setup_skips_panel_redeploy_when_unchanged(self):
@@ -1474,6 +1483,7 @@ class EventTests(unittest.IsolatedAsyncioTestCase):
                VALUES (1, 55, 66, ?, ?, ?, 1, 16)''',
             ('🛡️', 'America/New_York', '13/900'),
         )
+        self.conn.execute('UPDATE Settings SET raider_role=44 WHERE guild_id=1')
         self.conn.commit()
         panel = NS(delete=AsyncMock())
         calendar = NS(delete=AsyncMock())
@@ -1510,6 +1520,7 @@ class EventTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(draft.raid_forum_id, 0)
         self.assertEqual(draft.announcement_id, 0)
         self.assertEqual(draft.leader_role_id, 0)
+        self.assertEqual(draft.raider_role_id, 0)
         self.assertEqual(draft.server_timezone, '')
 
     async def test_setting_a_channel_checks_permissions_immediately(self):
@@ -1802,7 +1813,7 @@ class EventTests(unittest.IsolatedAsyncioTestCase):
         self.bot.fetch_invite = AsyncMock(return_value=NS(guild=NS(id=1), url='https://discord.gg/vanguard'))
         self.channels[800] = NS(id=800, send=AsyncMock(return_value=NS(id=801)))
         self.cog.store.write('INSERT OR REPLACE INTO NetworkSettings VALUES (1, 800)')
-        await network.tick()
+        self.assertEqual(await self.cog.announce_event(100), 'Announcement sent.')
         ann_body = self.channels[800].send.call_args.args[0]
         self.assertIn('Vanguard is hosting an event!', ann_body)
         self.assertIn('Folly T3 at <t:', ann_body)
@@ -1987,6 +1998,118 @@ class EventTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('Raid Forum', embed.description)
         self.assertEqual(self.cog.store.settings(1)['forum_id'], 10)
         self.assertEqual(self.cog.store.settings(1)['instance_forum_id'], 0)
+
+    def test_raider_role_sits_on_the_roles_page(self):
+        from setup_editor import SetupDraft, SetupEditorView
+        draft = SetupDraft()
+        draft.raid_forum_id = 10
+        draft.announcement_id = 12
+        draft.panel_id = 13
+        view = SetupEditorView(self.cog, 9, draft, guild_id=1)
+        view.page = 2
+        view.reload()
+        self.assertTrue(any(getattr(child, 'placeholder', None) == 'RSS (optional)' for child in view.children))
+        view.page = 4
+        view.reload()
+        self.assertTrue(any(getattr(child, 'placeholder', None) == 'Raider role (optional)' for child in view.children))
+        self.assertFalse(any(getattr(child, 'placeholder', None) == 'RSS (optional)' for child in view.children))
+        self.assertIn('Raider role', view.embed().description)
+
+    async def test_announce_button_is_leader_only_and_profile_opens(self):
+        from command_panel import ProfileView
+        from network_cog import NetworkCog
+        view = RaidView(self.raids)
+        self.raids.has_raid_leader_role = AsyncMock(return_value=False)
+        interaction = NS(
+            user=NS(id=9), guild=self.guilds[1], guild_id=1, message=NS(id=100),
+            response=NS(send_message=AsyncMock()), followup=NS(send=AsyncMock()),
+        )
+        await next(child for child in view.children if child.custom_id == 'raid_view:announce').callback(interaction)
+        self.assertIn('raid leader', interaction.response.send_message.await_args.args[0])
+        self.raids.has_raid_leader_role.return_value = True
+        self.channels[800] = NS(id=800, send=AsyncMock(return_value=NS(id=801)))
+        self.cog.store.write('INSERT INTO NetworkSettings VALUES (1,800)')
+        self.cogs['NetworkCog'] = NetworkCog(self.bot)
+        interaction.response.send_message.reset_mock()
+        await next(child for child in view.children if child.custom_id == 'raid_view:announce').callback(interaction)
+        self.assertEqual(interaction.response.send_message.await_args.args[0], 'Announcement sent.')
+        interaction.response.send_message.reset_mock()
+        await next(child for child in view.children if child.custom_id == 'raid_view:announce').callback(interaction)
+        self.assertEqual(interaction.response.send_message.await_args.args[0], 'This event was already announced.')
+
+        self.bot.role_names = ('Warden',)
+        self.conn.execute('CREATE TABLE IF NOT EXISTS Timezone (player_id INTEGER PRIMARY KEY, timezone TEXT)')
+        self.cogs['CommandPanel'] = NS(bot=self.bot)
+        interaction.response.send_message.reset_mock()
+        await next(child for child in view.children if child.custom_id == 'raid_view:profile').callback(interaction)
+        opened = interaction.response.send_message.await_args.kwargs['view']
+        self.assertIsInstance(opened, ProfileView)
+        self.assertEqual(opened.user_id, 9)
+        self.assertTrue(interaction.response.send_message.await_args.kwargs['ephemeral'])
+
+    async def test_saving_a_profile_grants_the_raider_role(self):
+        from command_panel import ProfileView, grant_raider_role
+        self.conn.execute('INSERT INTO Settings (guild_id, raider_role) VALUES (1, 44)')
+        role = NS(id=44)
+        member = NS(id=9, roles=[], add_roles=AsyncMock())
+        guild = NS(id=1, get_role=lambda role_id: role if role_id == 44 else None)
+        self.assertIsNone(await grant_raider_role(self.bot, member, guild))
+        member.add_roles.assert_awaited_once_with(role, reason='Grima profile')
+        member.roles = [role]
+        member.add_roles.reset_mock()
+        self.assertIsNone(await grant_raider_role(self.bot, member, guild))
+        member.add_roles.assert_not_awaited()
+        member.roles = []
+        member.add_roles.side_effect = forbidden()
+        self.assertEqual(await grant_raider_role(self.bot, member, guild), 'The Raider role could not be applied.')
+
+        self.bot.role_names = ('Warden',)
+        panel = NS(bot=self.bot)
+        self.conn.execute('CREATE TABLE IF NOT EXISTS Timezone (player_id INTEGER PRIMARY KEY, timezone TEXT)')
+        self.conn.execute('INSERT INTO Specs (player_id, Warden) VALUES (9, 1)')
+        view = ProfileView(panel, 9, 1)
+        self.assertTrue(view.has_saved_spec)
+        member.add_roles.side_effect = None
+        member.roles = []
+        interaction = NS(
+            user=member, guild=guild, guild_id=1,
+            response=NS(edit_message=AsyncMock(), send_message=AsyncMock()),
+            followup=NS(send=AsyncMock()),
+        )
+        pending = list(view.children)
+        save = None
+        while pending:
+            child = pending.pop()
+            if getattr(child, 'label', None) == 'Save':
+                save = child
+                break
+            pending.extend(getattr(child, 'children', []) or [])
+        await save.callback(interaction)
+        member.add_roles.assert_awaited()
+        interaction.followup.send.assert_not_awaited()
+
+    async def test_calendar_pings_only_a_newly_listed_raid(self):
+        self.conn.execute("INSERT INTO Settings (guild_id, calendar, raider_role) VALUES (1, '5/6', 44)")
+        calendar = CalendarCog(self.bot)
+        calendar.remember_current_notices(1)
+        channel = NS(send=AsyncMock())
+        await calendar.notify_raiders(1, channel)
+        channel.send.assert_not_awaited()
+        start = int(time.time()) + 8000
+        self.cog.store.write('''INSERT INTO Raids
+            (raid_id,channel_id,guild_id,organizer_id,name,tier,time,roster,size)
+            VALUES (101,101,1,9,'Garden','T2',?,0,12)''', (start,))
+        self.cog.store.add_event(101, self.cog.store.settings(1))
+        self.cog.store.add_copy(101, 1, 101, 101, 11)
+        await calendar.notify_raiders(1, channel)
+        channel.send.assert_awaited_once()
+        body = channel.send.await_args.args[0]
+        self.assertIn('<@&44>', body)
+        self.assertIn('Garden T2', body)
+        self.assertIn('https://discord.com/channels/1/101/101', body)
+        self.assertEqual(channel.send.await_args.kwargs['allowed_mentions'].roles[0].id, 44)
+        await calendar.notify_raiders(1, channel)
+        channel.send.assert_awaited_once()
 
 
 def not_found():

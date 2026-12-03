@@ -154,7 +154,7 @@ class ConfigCog(commands.Cog):
                     "**`/commands`**\n"
                     "Raid leaders build rosters and sync events from this panel. Open it inside the event post for roster and event actions.\n\n"
                     "**`/settings` roles and extras**\n"
-                    "`leader_role` limits who can create events. Leave it unset and anyone can. `kin_role` and `kin_icon` badge kinship members. The calendar channel, Discord scheduled events, and RSS channel are optional."
+                    "`leader_role` limits who can create events. Leave it unset and anyone can. `raider_role` is granted by `/profile` and mentioned when a new event is added to the calendar. `kin_role` and `kin_icon` badge kinship members. The calendar channel, Discord scheduled events, and RSS channel are optional."
                 ),
             )
             embeds.append(roles_embed)

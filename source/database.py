@@ -113,7 +113,8 @@ def table_sqls(table):
                         "rss integer, "
                         "last_command integer, "
                         "slash_count integer, "
-                        "calendar_event_id integer"
+                        "calendar_event_id integer, "
+                        "raider_role integer"
                         ");",
 
             'twitter':  "create table if not exists Twitter ("

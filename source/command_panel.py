@@ -29,6 +29,41 @@ async def _deny_manage(interaction):
     await interaction.response.send_message('You need Manage Server for that.', ephemeral=True)
 
 
+async def grant_raider_role(bot, member, guild):
+    """Give the configured Raider role. Returns a message when it could not be applied."""
+    if guild is None or member is None:
+        return None
+    role_id = select_one(bot.conn, 'Settings', ['raider_role'], ['guild_id'], [guild.id])
+    if not role_id:
+        return None
+    getter = getattr(guild, 'get_role', None)
+    role = getter(role_id) if getter else None
+    if role is None:
+        return 'The Raider role could not be applied.'
+    if role in getattr(member, 'roles', []):
+        return None
+    try:
+        await member.add_roles(role, reason='Grima profile')
+    except (discord.Forbidden, discord.HTTPException, AttributeError):
+        return 'The Raider role could not be applied.'
+    return None
+
+
+async def open_profile(bot, interaction):
+    panel = bot.get_cog('CommandPanel') if hasattr(bot, 'get_cog') else None
+    if panel is None:
+        await interaction.response.send_message('Profiles are unavailable.', ephemeral=True)
+        return
+    guild_id = getattr(interaction, 'guild_id', None)
+    if guild_id is None and getattr(interaction, 'guild', None) is not None:
+        guild_id = interaction.guild.id
+    view = ProfileView(panel, interaction.user.id, guild_id)
+    note = await grant_raider_role(bot, interaction.user, interaction.guild) if view.has_saved_spec else None
+    await interaction.response.send_message(view=view, ephemeral=True)
+    if note and getattr(interaction, 'followup', None) is not None:
+        await interaction.followup.send(note, ephemeral=True)
+
+
 class ArgModal(discord.ui.Modal):
     def __init__(self, title: str, fields: list[tuple], done):
         super().__init__(title=title[:45])
@@ -132,12 +167,14 @@ class ProfileView(discord.ui.LayoutView):
         self.tiers = {name: 'T1' for name in self.names}
         self.timezone = ''
         self.saved = False
+        self.has_saved_spec = False
         self._load()
         self._build()
 
     def _load(self):
         if self.names:
             row = select_one(self.cog.bot.conn, 'Specs', self.names, ['player_id'], [self.user_id])
+            self.has_saved_spec = row is not None
             if row is not None:
                 values = row if isinstance(row, tuple) else (row,)
                 for name, value in zip(self.names, values):
@@ -238,8 +275,12 @@ class ProfileView(discord.ui.LayoutView):
                 await _oops(interaction, exc)
                 return
             self.saved = True
+            self.has_saved_spec = True
             self._build()
+            note = await grant_raider_role(self.cog.bot, interaction.user, getattr(interaction, 'guild', None))
             await interaction.response.edit_message(view=self)
+            if note and getattr(interaction, 'followup', None) is not None:
+                await interaction.followup.send(note, ephemeral=True)
             await self._refresh_events()
 
         buttons.append(self._button(
@@ -377,8 +418,7 @@ class CommandPanel(commands.Cog):
     @discord.app_commands.command(name='profile', description='Set your class colors, tier, and personal timezone.')
     @discord.app_commands.guild_only()
     async def profile_command(self, interaction: discord.Interaction):
-        view = ProfileView(self, interaction.user.id, interaction.guild_id)
-        await interaction.response.send_message(view=view, ephemeral=True)
+        await open_profile(self.bot, interaction)
 
     @discord.app_commands.command(name='commands', description='Open every other Grima command, with a short description.')
     @discord.app_commands.guild_only()

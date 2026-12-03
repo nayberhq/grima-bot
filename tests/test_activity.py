@@ -106,8 +106,8 @@ class ActivityApiTests(unittest.IsolatedAsyncioTestCase):
         self.raids.resolve_raid_id = lambda raid_id: raid_id
         self.cogs.update(CalendarCog=self.calendar, PlanningCog=self.planning, EventsCog=self.events, RaidCog=self.raids)
         start = int(time.time()) + 100000
-        self.conn.execute('INSERT INTO Settings VALUES (1, 77, NULL, NULL)')
-        self.conn.execute('INSERT INTO Settings VALUES (2, 88, NULL, NULL)')
+        self.conn.execute('INSERT INTO Settings (guild_id, raid_leader) VALUES (1, 77)')
+        self.conn.execute('INSERT INTO Settings (guild_id, raid_leader) VALUES (2, 88)')
         self.conn.execute('INSERT INTO Raids VALUES (100, 50, 1, 9, ?, ?, ?, 0, 12)', ('Folly', 'T2', start))
         self.conn.execute('INSERT INTO Raids VALUES (200, 60, 2, 9, ?, ?, ?, 0, 12)', ('Mirrored', 'T2', start))
         self.conn.execute('INSERT INTO Players VALUES (100, 9007199254740993, ?, ?, 0, 1)', ('Alice', start))

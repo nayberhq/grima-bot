@@ -3,6 +3,7 @@ import discord
 import logging
 import pytz
 import re
+import sqlite3
 
 from datetime import datetime, timedelta, timezone
 from discord import app_commands
@@ -22,12 +23,18 @@ class CalendarCog(commands.Cog):
         self.bot = bot
         self.conn = bot.conn
         EventStore(self.conn)
-        if 'calendar_event_id' not in {r[1] for r in self.conn.execute('PRAGMA table_info(Settings)')}:
+        columns = {r[1] for r in self.conn.execute('PRAGMA table_info(Settings)')}
+        if 'calendar_event_id' not in columns:
             self.conn.execute('ALTER TABLE Settings ADD COLUMN calendar_event_id INTEGER')
-            self.conn.commit()
+        if 'raider_role' not in columns:
+            self.conn.execute('ALTER TABLE Settings ADD COLUMN raider_role INTEGER')
         self.conn.execute('CREATE TABLE IF NOT EXISTS LiveEvents (guild_id INTEGER, raid_id INTEGER, event_id INTEGER, '
                           'PRIMARY KEY (guild_id, raid_id))')
+        self.conn.execute('CREATE TABLE IF NOT EXISTS CalendarNotified (guild_id INTEGER, raid_id INTEGER, '
+                          'PRIMARY KEY (guild_id, raid_id))')
+        self.conn.execute('CREATE TABLE IF NOT EXISTS CalendarNoticeSeed (guild_id INTEGER PRIMARY KEY)')
         self.conn.commit()
+        self._seed_saved_calendars()
         self.time_cog = bot.get_cog('TimeCog')
         self.upcoming_events = None
         self.cached_events_at = None
@@ -54,6 +61,7 @@ class CalendarCog(commands.Cog):
         ids = "{0}/{1}".format(channel.id, msg.id)
         upsert(self.conn, 'Settings', ['calendar'], [ids], ['guild_id'], [guild_id])
         self.conn.commit()
+        self.remember_current_notices(guild_id)
         await self.ensure_calendar_event(channel.guild)
 
     async def update_calendar(self, guild_id):
@@ -78,6 +86,7 @@ class CalendarCog(commands.Cog):
         embeds = self.calendar_embeds(guild_id)
         try:
             await msg.edit(embeds=embeds, view=CalendarActivityView(self))
+            await self.notify_raiders(guild_id, chn)
             guild = self.bot.get_guild(guild_id) if hasattr(self.bot, 'get_guild') else None
             if guild:
                 await self.ensure_calendar_event(guild)
@@ -242,6 +251,96 @@ class CalendarCog(commands.Cog):
         embed.set_footer(text=_("Last updated"))
         embed.timestamp = datetime.now()
         return embed
+
+    def _seed_saved_calendars(self):
+        """Record raids already on each calendar so the first run after this change does not ping them."""
+        try:
+            rows = self.conn.execute(
+                "SELECT guild_id FROM Settings WHERE calendar IS NOT NULL AND calendar != ''").fetchall()
+        except sqlite3.OperationalError:
+            return
+        for (guild_id,) in rows:
+            if self.conn.execute('SELECT 1 FROM CalendarNoticeSeed WHERE guild_id=?', (guild_id,)).fetchone():
+                continue
+            self.remember_current_notices(guild_id)
+
+    def remember_current_notices(self, guild_id):
+        for row in self.notice_raids(guild_id):
+            self.conn.execute(
+                'INSERT OR IGNORE INTO CalendarNotified (guild_id, raid_id) VALUES (?,?)', (guild_id, row[0]))
+        self.conn.execute('INSERT OR IGNORE INTO CalendarNoticeSeed (guild_id) VALUES (?)', (guild_id,))
+        self.conn.commit()
+
+    def notice_raids(self, guild_id):
+        """Raid ids currently shown on this server's calendar, with a link to the thread."""
+        rows = self.bot.conn.execute('''
+            SELECT raid_id, name, tier, time, channel_id, message_id, link_guild FROM (
+                SELECT r.raid_id, r.name, r.tier, r.time, r.channel_id, r.raid_id AS message_id, r.guild_id AS link_guild
+                FROM Raids r LEFT JOIN SharedEvents e USING (raid_id) WHERE r.guild_id=?
+                AND (e.raid_id IS NULL OR (e.cancelled=0 AND r.time+e.duration>CAST(strftime('%s','now') AS INTEGER)))
+                AND NOT EXISTS (SELECT 1 FROM EventPolls tp WHERE tp.raid_id=r.raid_id AND tp.kind='time' AND tp.resolved=0)
+                UNION
+                SELECT r.raid_id, r.name, r.tier, r.time, c.thread_id, c.message_id, c.guild_id
+                FROM EventCopies c JOIN Raids r USING (raid_id) JOIN SharedEvents e USING (raid_id)
+                WHERE c.guild_id=? AND r.guild_id!=? AND e.cancelled=0
+                AND r.time+e.duration>CAST(strftime('%s','now') AS INTEGER)
+                AND NOT EXISTS (SELECT 1 FROM EventPolls tp WHERE tp.raid_id=r.raid_id AND tp.kind='time' AND tp.resolved=0)
+                UNION
+                SELECT r.raid_id, r.name, r.tier, r.time, r.channel_id, r.raid_id, r.guild_id
+                FROM WatchCalendar w JOIN Raids r USING (raid_id) JOIN SharedEvents e USING (raid_id)
+                WHERE w.guild_id=? AND r.guild_id!=? AND e.cancelled=0
+                AND r.time+e.duration>CAST(strftime('%s','now') AS INTEGER)
+                AND NOT EXISTS (SELECT 1 FROM EventCopies c WHERE c.raid_id=r.raid_id AND c.guild_id=w.guild_id)
+                AND NOT EXISTS (SELECT 1 FROM EventPolls tp WHERE tp.raid_id=r.raid_id AND tp.kind='time' AND tp.resolved=0)
+                UNION
+                SELECT r.raid_id, r.name, r.tier, r.time, c.thread_id, c.message_id, c.guild_id
+                FROM EventCopies c JOIN Raids r USING (raid_id) JOIN SharedEvents e USING (raid_id)
+                JOIN EventPolls p ON p.raid_id=r.raid_id AND p.resolved=0
+                WHERE c.guild_id=? AND c.locked=0 AND e.cancelled=0
+                AND (p.kind='time' OR r.time+e.duration>CAST(strftime('%s','now') AS INTEGER))
+                UNION
+                SELECT r.raid_id, r.name, r.tier, r.time, r.channel_id, r.raid_id, r.guild_id
+                FROM WatchCalendar w JOIN Raids r USING (raid_id) JOIN SharedEvents e USING (raid_id)
+                JOIN EventPolls p ON p.raid_id=r.raid_id AND p.resolved=0
+                WHERE w.guild_id=? AND e.cancelled=0
+                AND NOT EXISTS (SELECT 1 FROM EventCopies c WHERE c.raid_id=r.raid_id AND c.guild_id=w.guild_id)
+                AND (p.kind='time' OR r.time+e.duration>CAST(strftime('%s','now') AS INTEGER))
+            )''', (guild_id, guild_id, guild_id, guild_id, guild_id, guild_id, guild_id)).fetchall()
+        found = {}
+        for row in rows:
+            found[row[0]] = row
+        return list(found.values())
+
+    async def notify_raiders(self, guild_id, channel):
+        """Mention the Raider role once for each raid that newly appears on the calendar."""
+        if not self.conn.execute('SELECT 1 FROM CalendarNoticeSeed WHERE guild_id=?', (guild_id,)).fetchone():
+            self.remember_current_notices(guild_id)
+            return
+        current = self.notice_raids(guild_id)
+        known = {row[0] for row in self.conn.execute(
+            'SELECT raid_id FROM CalendarNotified WHERE guild_id=?', (guild_id,))}
+        fresh = [row for row in current if row[0] not in known]
+        role_id = select_one(self.conn, 'Settings', ['raider_role'], ['guild_id'], [guild_id])
+        if not role_id:
+            for row in fresh:
+                self.conn.execute(
+                    'INSERT OR IGNORE INTO CalendarNotified (guild_id, raid_id) VALUES (?,?)', (guild_id, row[0]))
+            self.conn.commit()
+            return
+        mention = discord.Object(id=int(role_id))
+        for raid_id, name, tier, when, channel_id, message_id, link_guild in fresh:
+            label = f"{name} {tier}".strip() if tier else str(name)
+            link = f"https://discord.com/channels/{link_guild}/{channel_id}/{message_id}"
+            try:
+                await channel.send(
+                    f"<@&{int(role_id)}> {label} <t:{int(when)}:F>\n{link}",
+                    allowed_mentions=discord.AllowedMentions(everyone=False, users=False, roles=[mention]))
+            except (discord.HTTPException, AttributeError):
+                logger.warning("Could not notify raiders about raid %s", raid_id, exc_info=True)
+                continue
+            self.conn.execute(
+                'INSERT OR IGNORE INTO CalendarNotified (guild_id, raid_id) VALUES (?,?)', (guild_id, raid_id))
+        self.conn.commit()
 
     def activity_raids(self, guild_id):
         """Scheduled runs a leader can open from the calendar activity. Open polls are excluded."""

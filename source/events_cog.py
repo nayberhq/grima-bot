@@ -743,6 +743,39 @@ class EventsCog(commands.Cog):
             except discord.HTTPException:
                 log.exception('Poll announcement failed for %s; will retry', poll['raid_id'])
 
+    async def announce_event(self, raid_id):
+        """Post this event to the announcement channel once. A raid leader presses Announce."""
+        event = self.store.event(raid_id)
+        if not event or self.store.ended(event, time.time()):
+            return 'This event has ended.'
+        settings = self.store.one('SELECT push_id FROM NetworkSettings WHERE guild_id=?', (event['guild_id'],))
+        if not settings or not settings.get('push_id'):
+            return 'Set the announcement channel in /settings first.'
+        if self.store.poll_open(raid_id):
+            poll = self.store.poll_row(raid_id) or {}
+            if poll.get('announced'):
+                return 'This event was already announced.'
+            try:
+                channel = await self.channel(settings['push_id'])
+                kind = poll.get('kind') or 'content'
+                await self.sender.send(
+                    channel, f"poll:{raid_id}:{settings['push_id']}:{kind}", self.format_poll_announcement(event))
+                self.store.write('UPDATE EventPolls SET announced=1 WHERE raid_id=?', (raid_id,))
+            except (ValueError, discord.HTTPException):
+                log.exception('Announcement failed for %s', raid_id)
+                return 'Could not send the announcement.'
+            return 'Announcement sent.'
+        network = self.bot.get_cog('NetworkCog')
+        if network is None:
+            return 'Announcements are unavailable.'
+        try:
+            result = await network.publish_discovery(raid_id)
+        except (ValueError, discord.HTTPException):
+            return 'Could not send the announcement.'
+        if result == 'already':
+            return 'This event was already announced.'
+        return 'Announcement sent.'
+
     async def create_poll(self, guild_id, author_id, title, tier, timestamp, choices):
         if not time.time() + POLL_LEAD < timestamp <= time.time() + 31536000:
             raise ValueError('Polls must start more than 24 hours from now, and within one year.')
@@ -762,7 +795,6 @@ class EventsCog(commands.Cog):
         self.store.add_copy(raid_id, guild_id, thread.id, post.id, settings['voice_category_id'])
         self.store.add_poll(raid_id, choices)
         await self.refresh(raid_id)
-        await self.deliver_poll_announcements()
         if self.raids and self.raids.calendar_cog:
             await self.raids.calendar_cog.update_calendar(guild_id)
         return raid_id
@@ -799,7 +831,6 @@ class EventsCog(commands.Cog):
             raid_id, hours, kind='time', closes_at=int(time.time()) + POLL_LEAD,
             template=template, held=held)
         await self.refresh(raid_id)
-        await self.deliver_poll_announcements()
         if self.raids and self.raids.calendar_cog:
             await self.raids.calendar_cog.update_calendar(guild_id)
         return raid_id
@@ -1204,7 +1235,6 @@ class EventsCog(commands.Cog):
             except Exception:
                 log.exception('Event reconciliation failed; continuing other events')
         await self.deliver_announcements()
-        await self.deliver_poll_announcements()
         await self.scan_watches()
         network = self.bot.get_cog('NetworkCog')
         if network:
@@ -1611,6 +1641,7 @@ class EventsCog(commands.Cog):
         t4_forum = await optional_forum(draft.t4_forum_id, 'T4 forum')
         t5_forum = await optional_forum(draft.t5_forum_id, 'T5 forum')
         leader_role = await optional_role(draft.leader_role_id, 'Raid leader role')
+        raider_role = await optional_role(draft.raider_role_id, 'Raider role')
         kin_role = await optional_role(draft.kin_role_id, 'Kinship role')
         if problems:
             raise ValueError('\n'.join(problems))
@@ -1627,6 +1658,7 @@ class EventsCog(commands.Cog):
             t4_forum=t4_forum,
             t5_forum=t5_forum,
             leader_role=leader_role,
+            raider_role=raider_role,
             kin_role=kin_role,
             kin_icon=draft.kin_icon.strip(),
             calendar_channel=calendar,
@@ -1718,6 +1750,7 @@ class EventsCog(commands.Cog):
             t5_forum=await resolve(draft.t5_forum_id, 'T5 Forum'),
             watch_channels=watch_channels,
             leader_role=await resolve_role(draft.leader_role_id, 'Raid Leader Role'),
+            raider_role=await resolve_role(draft.raider_role_id, 'Raider Role'),
             kin_role=await resolve_role(draft.kin_role_id, 'Kinship Role'),
             kin_icon=draft.kin_icon.strip() or None,
             calendar_channel=await resolve(draft.calendar_id, 'Calendar Channel'),
@@ -1773,6 +1806,7 @@ class EventsCog(commands.Cog):
         watch_channel: discord.TextChannel | discord.Thread | None = None,
         watch_channels: list | None = None,
         leader_role: discord.Role | None = None,
+        raider_role: discord.Role | None = None,
         kin_role: discord.Role | None = None,
         kin_icon: str | None = None,
         calendar_channel: discord.TextChannel | None = None,
@@ -1955,6 +1989,10 @@ class EventsCog(commands.Cog):
             checks.append(f"**Raid Leader Role:** {leader_role.mention}")
         elif 'Raid Leader Role' not in unresolved:
             checks.append('**Raid Leader Role:** not set; anyone can create events and use leader controls.')
+        if not take_unresolved('Raider Role') and raider_role is not None:
+            checks.append(f"**Raider Role:** {raider_role.mention}")
+        elif 'Raider Role' not in unresolved:
+            checks.append('**Raider Role:** not set; calendar updates do not mention anyone.')
         resolved_kin_icon = None
         clear_kin_icon = kin_icon is not None and not str(kin_icon).strip()
         if kin_icon is not None and str(kin_icon).strip():
@@ -2106,6 +2144,8 @@ class EventsCog(commands.Cog):
                 checks.append(f"**Event Watch (Pull) Channel:** {channel.mention} (unchanged cursor)")
 
         upsert(self.bot.conn, 'Settings', ['raid_leader'], [leader_role.id if leader_role else None], ['guild_id'], [guild.id])
+        if 'Raider Role' not in (unresolved or {}):
+            upsert(self.bot.conn, 'Settings', ['raider_role'], [raider_role.id if raider_role else None], ['guild_id'], [guild.id])
         if 'Kinship Role' not in (unresolved or {}):
             upsert(self.bot.conn, 'Settings', ['priority'], [kin_role.id if kin_role else None], ['guild_id'], [guild.id])
         if clear_kin_icon:
@@ -2192,6 +2232,7 @@ class EventsCog(commands.Cog):
         t5_forum: discord.ForumChannel | None = None,
         watch_channel: discord.TextChannel | discord.Thread | None = None,
         leader_role: discord.Role | None = None,
+        raider_role: discord.Role | None = None,
         kin_role: discord.Role | None = None,
         kin_icon: str | None = None,
         calendar_channel: discord.TextChannel | None = None,
@@ -2221,6 +2262,7 @@ class EventsCog(commands.Cog):
             t5_forum=t5_forum,
             watch_channel=watch_channel,
             leader_role=leader_role,
+            raider_role=raider_role,
             kin_role=kin_role,
             kin_icon=kin_icon,
             calendar_channel=calendar_channel,
@@ -2275,7 +2317,7 @@ class EventsCog(commands.Cog):
             if self.store.one("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name=?", (table,)):
                 self.store.write(f'DELETE FROM {table} WHERE guild_id=?', (guild_id,))
         self.bot.conn.execute(
-            '''UPDATE Settings SET server=NULL, raid_leader=NULL, priority=NULL, icon=NULL,
+            '''UPDATE Settings SET server=NULL, raid_leader=NULL, raider_role=NULL, priority=NULL, icon=NULL,
                calendar=NULL, guild_events=NULL, rss=NULL, calendar_event_id=NULL WHERE guild_id=?''',
             (guild_id,),
         )
@@ -2549,6 +2591,20 @@ class PollVoteView(discord.ui.View):
         )
         self.vote_menu.callback = self.vote
         self.add_item(self.vote_menu)
+        announce = discord.ui.Button(label='Announce', style=discord.ButtonStyle.secondary, custom_id='poll:announce', row=1)
+        announce.callback = self.announce
+        profile = discord.ui.Button(label='Profile', style=discord.ButtonStyle.secondary, custom_id='poll:profile', row=1)
+        profile.callback = self.profile
+        self.add_item(announce)
+        self.add_item(profile)
+
+    async def announce(self, interaction):
+        from raid_cog import announce_from_event
+        await announce_from_event(self.cog.raids, interaction)
+
+    async def profile(self, interaction):
+        from raid_cog import open_event_profile
+        await open_event_profile(self.cog.raids, interaction)
 
     async def vote(self, interaction):
         if not self.cog.store.poll_open(self.raid_id):

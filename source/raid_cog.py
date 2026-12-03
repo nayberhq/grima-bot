@@ -804,6 +804,24 @@ class RaidCog(commands.Cog):
         logger.error(exception, exc_info=True)
 
 
+async def open_event_profile(raid_cog, interaction):
+    from command_panel import open_profile
+    await open_profile(raid_cog.bot, interaction)
+
+
+async def announce_from_event(raid_cog, interaction):
+    raid_id = raid_cog.resolve_raid_id(interaction.message.id)
+    if not await raid_cog.has_raid_leader_role(interaction.user, interaction.guild, raid_id):
+        await interaction.response.send_message(
+            'This control requires the source server’s configured raid leader role.', ephemeral=True)
+        return
+    events = raid_cog.bot.get_cog('EventsCog')
+    if events is None or not hasattr(events, 'announce_event'):
+        await interaction.response.send_message('Announcements are unavailable.', ephemeral=True)
+        return
+    await interaction.response.send_message(await events.announce_event(raid_id), ephemeral=True)
+
+
 class RaidView(discord.ui.View):
     def __init__(self, raid_cog, raid_id=None, planner_url=None, show_poll=True):
         super().__init__(timeout=None)
@@ -814,7 +832,7 @@ class RaidView(discord.ui.View):
             row = 2 + index//4
             self.add_item(EmojiButton(emoji, row))
         order = {'raid_view:settings':0, 'raid_view:import':1, 'raid_view:vanguard':2, 'raid_view:poll':3,
-                 'raid_view:check':0, 'raid_view:cancel':1}
+                 'raid_view:announce':4, 'raid_view:check':0, 'raid_view:cancel':1, 'raid_view:profile':2}
         items = sorted(self.children, key=lambda c: (c.row or 0, order.get(c.custom_id, 2)))
         self.clear_items()
         for item in items:
@@ -839,6 +857,14 @@ class RaidView(discord.ui.View):
     @discord.ui.button(emoji="\u2705", style=discord.ButtonStyle.green, custom_id='raid_view:check', row=1)
     async def green_check(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.sign_up_all(interaction)
+
+    @discord.ui.button(label='Announce', style=discord.ButtonStyle.secondary, custom_id='raid_view:announce', row=0)
+    async def announce(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await announce_from_event(self.raid_cog, interaction)
+
+    @discord.ui.button(label='Profile', style=discord.ButtonStyle.secondary, custom_id='raid_view:profile', row=1)
+    async def profile(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await open_event_profile(self.raid_cog, interaction)
 
     def _init_planner_buttons(self, raid_id=None, planner_url=None, show_poll=True):
         if show_poll:
@@ -1084,6 +1110,14 @@ class CreepView(discord.ui.View):
     @discord.ui.button(emoji="\u274C", style=discord.ButtonStyle.red, custom_id='creep_view:cancel')
     async def red_cancel(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.sign_up_cancel(interaction)
+
+    @discord.ui.button(label='Announce', style=discord.ButtonStyle.secondary, custom_id='creep_view:announce', row=3)
+    async def announce(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await announce_from_event(self.raid_cog, interaction)
+
+    @discord.ui.button(label='Profile', style=discord.ButtonStyle.secondary, custom_id='creep_view:profile', row=3)
+    async def profile(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await open_event_profile(self.raid_cog, interaction)
 
 
 class EmojiButton(discord.ui.Button):

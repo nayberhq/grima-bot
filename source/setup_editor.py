@@ -24,7 +24,7 @@ class SetupDraft:
     __slots__ = (
         'raid_forum_id', 'announcement_id', 'panel_id', 'voice_category_id',
         'instance_forum_id', 't1_forum_id', 't2_forum_id', 't3_forum_id',
-        't4_forum_id', 't5_forum_id', 'leader_role_id', 'kin_role_id',
+        't4_forum_id', 't5_forum_id', 'leader_role_id', 'raider_role_id', 'kin_role_id',
         'calendar_id', 'rss_id', 'discord_events', 'watch_sync', 'watch_calendar', 'kin_icon', 'server_timezone',
         'server_invite_url', 'duration_minutes', 'lock_delay_minutes',
         'description_template_preview', 'description_template',
@@ -42,6 +42,7 @@ class SetupDraft:
         self.t4_forum_id = 0
         self.t5_forum_id = 0
         self.leader_role_id = 0
+        self.raider_role_id = 0
         self.kin_role_id = 0
         self.calendar_id = 0
         self.rss_id = 0
@@ -82,11 +83,12 @@ def load_setup_draft(store, conn, guild_id) -> SetupDraft:
     if panels:
         draft.panel_id = panels[0]['channel_id']
     row = store.one(
-        'SELECT raid_leader, priority, icon, rss, server, guild_events, calendar FROM Settings WHERE guild_id=?',
+        'SELECT raid_leader, raider_role, priority, icon, rss, server, guild_events, calendar FROM Settings WHERE guild_id=?',
         (guild_id,),
     )
     if row:
         draft.leader_role_id = row.get('raid_leader') or 0
+        draft.raider_role_id = row.get('raider_role') or 0
         draft.kin_role_id = row.get('priority') or 0
         draft.kin_icon = row.get('icon') or ''
         draft.rss_id = row.get('rss') or 0
@@ -210,6 +212,7 @@ class SetupEditorView(discord.ui.View):
             '**T3 forum (optional)** — Tier 3 events.',
             '**T4 forum (optional)** — Tier 4 events.',
             '**T5 forum (optional)** — Tier 5 events.',
+            '**RSS (optional)** — Channel for official LOTRO forum posts.',
         ),
         (
             '**Watch channel (optional)** — Channel scanned for mirrorkey codes. The X stops watching the shown channel.',
@@ -220,7 +223,7 @@ class SetupEditorView(discord.ui.View):
             '**Raid leader role (optional)** — Only this role creates events. Clear it and anyone can.',
             '**Kinship role (optional)** — Marks kinship members on signups.',
             '**Calendar channel (optional)** — Channel for the live raid calendar.',
-            '**RSS (optional)** — Channel for official LOTRO forum posts.',
+            '**Raider role (optional)** — Granted when a player saves a profile. New calendar events mention it.',
         ),
         (
             '**Discord scheduled event (optional)** — One Discord event that links to the calendar.',
@@ -309,6 +312,7 @@ class SetupEditorView(discord.ui.View):
             self._forum_select(0, 'T3 forum (optional)', 't3_forum_id')
             self._forum_select(1, 'T4 forum (optional)', 't4_forum_id')
             self._forum_select(2, 'T5 forum (optional)', 't5_forum_id')
+            self._text_select(3, 'RSS (optional)', 'rss_id', kind='rss')
         elif self.page == 3:
             self._watch_add_select(0)
             self._flag_select(1, 'watch_calendar', 'Watch channel calendar (optional)', on=True)
@@ -317,7 +321,7 @@ class SetupEditorView(discord.ui.View):
             self._role_select(0, 'Raid leader role (optional)', 'leader_role_id')
             self._role_select(1, 'Kinship role (optional)', 'kin_role_id')
             self._text_select(2, 'Calendar channel (optional)', 'calendar_id', kind='calendar')
-            self._text_select(3, 'RSS (optional)', 'rss_id', kind='rss')
+            self._role_select(3, 'Raider role (optional)', 'raider_role_id')
         else:
             self._events_select(0)
             self._timezone_select(3)
@@ -356,6 +360,7 @@ class SetupEditorView(discord.ui.View):
             't4_forum_id': 'T4 forum',
             't5_forum_id': 'T5 forum',
             'leader_role_id': 'Raid leader role',
+            'raider_role_id': 'Raider role',
             'kin_role_id': 'Kinship role',
             'calendar_id': 'Calendar',
             'rss_id': 'RSS',

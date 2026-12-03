@@ -93,32 +93,40 @@ class NetworkCog(commands.Cog):
                     self.store.write('UPDATE WatchFailures SET error=? WHERE guild_id=? AND source_id=? AND message_id=? AND code=?', (str(exc),row['guild_id'],row['source_id'],row['message_id'],row['code']))
                     continue
                 self.store.write('DELETE FROM WatchFailures WHERE guild_id=? AND source_id=? AND message_id=? AND code=?',(row['guild_id'],row['source_id'],row['message_id'],row['code']))
-            for row in self.store.rows('''SELECT e.raid_id,n.push_id FROM SharedEvents e JOIN Raids r USING(raid_id)
-                JOIN NetworkSettings n ON n.guild_id=r.guild_id LEFT JOIN NetworkPush p USING(raid_id)
-                WHERE n.push_id IS NOT NULL AND p.message_id IS NULL
-            AND NOT EXISTS (SELECT 1 FROM EventPolls poll WHERE poll.raid_id=e.raid_id AND poll.resolved=0)'''):
-                event=self.store.event(row['raid_id'])
-                if self.store.ended(event,time.time()) or self.store.poll_open(row['raid_id']): continue
+
+    async def publish_discovery(self, raid_id):
+        """Send one discovery post. Returns 'sent' or 'already'. Raises when the send fails."""
+        event=self.store.event(raid_id)
+        if not event or self.store.ended(event,time.time()) or self.store.poll_open(raid_id):
+            raise ValueError('This event cannot be announced.')
+        row=self.store.one('SELECT push_id FROM NetworkSettings WHERE guild_id=?',(event['guild_id'],))
+        if not row or not row.get('push_id'):
+            raise ValueError('Set the announcement channel in /settings first.')
+        pushed=self.store.one('SELECT message_id FROM NetworkPush WHERE raid_id=?',(raid_id,))
+        if pushed and pushed.get('message_id'):
+            return 'already'
+        try:
+            code=event['share_token'] or self.store.share(raid_id)
+            channel=await self.events.channel(row['push_id'])
+            invite_row=self.store.one('SELECT url FROM SourceInvites WHERE guild_id=?',(event['guild_id'],))
+            if not invite_row:
                 try:
-                    code=event['share_token'] or self.store.share(row['raid_id'])
-                    channel=await self.events.channel(row['push_id'])
-                    invite_row=self.store.one('SELECT url FROM SourceInvites WHERE guild_id=?',(event['guild_id'],))
-                    if not invite_row:
-                        try:
-                            settings=self.store.settings(event['guild_id'])
-                            if settings:
-                                forum=await self.events.channel(settings['forum_id'])
-                                inv=await forum.create_invite(max_age=0,max_uses=0,unique=False,reason='Join the owning server for shared events')
-                                self.store.write('INSERT OR REPLACE INTO SourceInvites VALUES (?,?)',(event['guild_id'],str(inv.url)))
-                                invite_row={'url':str(inv.url)}
-                        except Exception:
-                            pass
-                    body=self.format_discovery_announcement(event,code,invite_row['url'] if invite_row else None)
-                    # Intentionally do not call Message.publish(): crossposting is a human decision.
-                    message=await self.sender.send(channel,f"discovery:{row['raid_id']}:{row['push_id']}",body)
-                    self.store.write('INSERT OR REPLACE INTO NetworkPush VALUES (?,?,NULL)',(row['raid_id'],message.id))
-                except (ValueError,discord.HTTPException) as exc:
-                    self.store.write('INSERT OR REPLACE INTO NetworkPush VALUES (?,NULL,?)',(row['raid_id'],str(exc)))
+                    settings=self.store.settings(event['guild_id'])
+                    if settings:
+                        forum=await self.events.channel(settings['forum_id'])
+                        inv=await forum.create_invite(max_age=0,max_uses=0,unique=False,reason='Join the owning server for shared events')
+                        self.store.write('INSERT OR REPLACE INTO SourceInvites VALUES (?,?)',(event['guild_id'],str(inv.url)))
+                        invite_row={'url':str(inv.url)}
+                except Exception:
+                    pass
+            body=self.format_discovery_announcement(event,code,invite_row['url'] if invite_row else None)
+            # Intentionally do not call Message.publish(): crossposting is a human decision.
+            message=await self.sender.send(channel,f"discovery:{raid_id}:{row['push_id']}",body)
+            self.store.write('INSERT OR REPLACE INTO NetworkPush VALUES (?,?,NULL)',(raid_id,message.id))
+        except (ValueError,discord.HTTPException) as exc:
+            self.store.write('INSERT OR REPLACE INTO NetworkPush VALUES (?,NULL,?)',(raid_id,str(exc)))
+            raise
+        return 'sent'
 
     @commands.Cog.listener()
     async def on_message(self,message):
