@@ -1,4 +1,3 @@
-import asyncio
 import dateparser
 import discord
 import logging
@@ -40,7 +39,6 @@ class CalendarCog(commands.Cog):
         self.upcoming_events = None
         self.cached_events_at = None
         self._calendars_refreshed = False
-        self._stick_locks = {}
 
     async def cog_load(self):
         self.bot.add_view(CalendarView(self))
@@ -103,9 +101,10 @@ class CalendarCog(commands.Cog):
             await self._drop_calendar_event(guild_id)
             return
 
+        embeds = self.calendar_embeds(guild_id)
         try:
+            await msg.edit(embeds=embeds, view=CalendarView(self))
             await self.notify_raiders(guild_id, chn)
-            await self.stick_calendar(guild_id, chn)
             guild = self.bot.get_guild(guild_id) if hasattr(self.bot, 'get_guild') else None
             if guild:
                 await self.ensure_calendar_event(guild)
@@ -347,61 +346,23 @@ class CalendarCog(commands.Cog):
             self.conn.commit()
             return
         mention = discord.Object(id=int(role_id))
-        sent = False
         for raid_id, name, tier, when, channel_id, message_id, link_guild in fresh:
             label = f"{name} {tier}".strip() if tier else str(name)
             link = f"https://discord.com/channels/{link_guild}/{channel_id}/{message_id}"
             try:
-                await channel.send(
+                notice = await channel.send(
                     f"<@&{int(role_id)}> {label} <t:{int(when)}:F>\n{link}",
                     allowed_mentions=discord.AllowedMentions(everyone=False, users=False, roles=[mention]))
             except (discord.HTTPException, AttributeError):
                 logger.warning("Could not notify raiders about raid %s", raid_id, exc_info=True)
                 continue
-            sent = True
             self.conn.execute(
                 'INSERT OR IGNORE INTO CalendarNotified (guild_id, raid_id) VALUES (?,?)', (guild_id, raid_id))
-        self.conn.commit()
-        return sent
-
-    @commands.Cog.listener()
-    async def on_message(self, message):
-        """Keep the calendar as the last message in its channel."""
-        if not getattr(message, 'guild', None) or getattr(getattr(message, 'author', None), 'bot', False):
-            return
-        stored = select_one(self.conn, 'Settings', ['calendar'], ['guild_id'], [message.guild.id])
-        if not stored or '/' not in str(stored):
-            return
-        channel_id, _message_id = str(stored).split('/', 1)
-        channel = getattr(message, 'channel', None)
-        if channel is None or str(getattr(channel, 'id', '')) != channel_id:
-            return
-        await self.stick_calendar(message.guild.id, channel)
-
-    async def stick_calendar(self, guild_id, channel):
-        """Repost the calendar so it stays at the bottom of the channel."""
-        lock = self._stick_locks.setdefault(guild_id, asyncio.Lock())
-        async with lock:
-            await self._stick_calendar(guild_id, channel)
-
-    async def _stick_calendar(self, guild_id, channel):
-        stored = select_one(self.conn, 'Settings', ['calendar'], ['guild_id'], [guild_id])
-        old_channel_id = old_message_id = None
-        if stored and '/' in str(stored):
-            old_channel_id, old_message_id = str(stored).split('/', 1)
-        try:
-            message = await channel.send(embeds=self.calendar_embeds(guild_id), view=CalendarView(self))
-        except (discord.HTTPException, AttributeError):
-            logger.warning("Could not repost the calendar for guild %s", guild_id, exc_info=True)
-            return
-        channel_id = getattr(channel, 'id', None) or old_channel_id
-        upsert(self.conn, 'Settings', ['calendar'], [f"{channel_id}/{message.id}"], ['guild_id'], [guild_id])
-        self.conn.commit()
-        if old_message_id and str(message.id) != str(old_message_id):
             try:
-                await channel.get_partial_message(int(old_message_id)).delete()
-            except (discord.HTTPException, AttributeError, ValueError):
-                logger.warning("Could not remove the previous calendar message %s", old_message_id, exc_info=True)
+                await notice.delete()
+            except (discord.HTTPException, AttributeError):
+                logger.warning("Could not remove the calendar notice for raid %s", raid_id, exc_info=True)
+        self.conn.commit()
 
     def activity_raids(self, guild_id):
         """Scheduled runs a leader can open from the calendar activity. Open polls are excluded."""

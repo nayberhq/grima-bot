@@ -2095,16 +2095,14 @@ class EventTests(unittest.IsolatedAsyncioTestCase):
         self.conn.execute("INSERT INTO Settings (guild_id, calendar, raider_role) VALUES (1, '5/6', 44)")
         calendar = CalendarCog(self.bot)
         calendar.remember_current_notices(1)
-        posted = NS(id=99)
-        removed = NS(delete=AsyncMock())
-        channel = NS(id=5, send=AsyncMock(return_value=posted), get_partial_message=Mock(return_value=removed))
+        ping = NS(delete=AsyncMock())
+        posted = NS(edit=AsyncMock())
+        channel = NS(id=5, send=AsyncMock(return_value=ping), get_partial_message=Mock(return_value=posted))
         self.channels[5] = channel
         await calendar.update_calendar(1)
-        channel.send.assert_awaited_once()
-        self.assertIn('embeds', channel.send.await_args.kwargs)
-        channel.get_partial_message.assert_called_with(6)
-        removed.delete.assert_awaited_once()
-        self.assertEqual(self.conn.execute('SELECT calendar FROM Settings WHERE guild_id=1').fetchone()[0], '5/99')
+        channel.send.assert_not_awaited()
+        posted.edit.assert_awaited_once()
+        self.assertEqual(self.conn.execute('SELECT calendar FROM Settings WHERE guild_id=1').fetchone()[0], '5/6')
         start = int(time.time()) + 8000
         self.cog.store.write('''INSERT INTO Raids
             (raid_id,channel_id,guild_id,organizer_id,name,tier,time,roster,size)
@@ -2112,20 +2110,16 @@ class EventTests(unittest.IsolatedAsyncioTestCase):
         self.cog.store.add_event(101, self.cog.store.settings(1))
         self.cog.store.add_copy(101, 1, 101, 101, 11)
         await calendar.update_calendar(1)
-        self.assertEqual(channel.send.await_count, 3)
-        body = channel.send.await_args_list[1].args[0]
+        channel.send.assert_awaited_once()
+        body = channel.send.await_args.args[0]
         self.assertIn('<@&44>', body)
         self.assertIn('Garden T2', body)
         self.assertIn('https://discord.com/channels/1/101/101', body)
-        self.assertEqual(channel.send.await_args_list[1].kwargs['allowed_mentions'].roles[0].id, 44)
-        self.assertIn('embeds', channel.send.await_args_list[2].kwargs)
+        self.assertEqual(channel.send.await_args.kwargs['allowed_mentions'].roles[0].id, 44)
+        ping.delete.assert_awaited_once()
+        self.assertEqual(self.conn.execute('SELECT calendar FROM Settings WHERE guild_id=1').fetchone()[0], '5/6')
         await calendar.update_calendar(1)
-        self.assertEqual(channel.send.await_count, 4)
-        message = NS(guild=self.guilds[1], author=NS(bot=False, id=3), channel=channel, id=8)
-        await calendar.on_message(message)
-        self.assertEqual(channel.send.await_count, 5)
-        await calendar.on_message(NS(guild=self.guilds[1], author=NS(bot=True, id=1), channel=channel, id=99))
-        self.assertEqual(channel.send.await_count, 5)
+        channel.send.assert_awaited_once()
 
 
 def not_found():
